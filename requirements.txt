@@ -1,0 +1,8 @@
+pandas>=2.2.0
+numpy>=2.0.0
+sqlalchemy>=2.0.0
+psycopg2-binary>=2.9.9
+streamlit>=1.39.0
+plotly>=5.24.0
+jupyter>=1.0.0
+ipykernel>=6.29.0
