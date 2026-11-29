@@ -192,6 +192,12 @@ with tab1:
     trend = summarize_periods(daily_trend, trend_grain, ['total', 'transaksi'])
     fig = px.line(trend, x='mulai', y='total', markers=True, custom_data=['Periode', 'transaksi'],
                   title=f"Penjualan neto {trend_grain.lower()}", labels={'mulai': 'Tanggal', 'total': 'Penjualan neto (Rp)'})
+    if trend_grain == 'Bulanan':
+        months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+                  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']
+        fig.update_xaxes(title='Bulan', tickmode='array', tickvals=trend['mulai'].tolist(),
+                         ticktext=[f"{months[d.month - 1]} {d.year}" for d in trend['mulai']],
+                         tickangle=-45, automargin=True)
     fig.update_traces(hovertemplate='%{customdata[0]}<br>Neto: Rp%{y:,.0f}<br>Transaksi: %{customdata[1]:,.0f}<extra></extra>')
     show_chart(fig)
     st.caption("Tanggal tanpa transaksi dalam cakupan filter bernilai nol. Minggu dimulai Senin. "
