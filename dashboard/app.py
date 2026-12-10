@@ -15,7 +15,7 @@ DB_USER = os.getenv("DB_USER", "postgres")
 DB_PASS = os.getenv("DB_PASS")
 DB_HOST = os.getenv("DB_HOST", "localhost")
 DB_PORT = os.getenv("DB_PORT", "5432")
-DB_DM   = os.getenv("DB_DM", "db_unand_workspace")
+DB_DM   = os.getenv("DB_DM", "db_unand_workspace_rev")
 
 DB_URI = URL.create("postgresql+psycopg2", username=DB_USER, password=DB_PASS,
                     host=DB_HOST, port=int(DB_PORT), database=DB_DM)
@@ -26,29 +26,35 @@ def load_data():
     q_tx = """
         SELECT ft.*, dd.tanggal, dd.bulan, dd.nama_bulan, dd.weekday, dd.jenis_hari,
                dt.jam, dt.periode_waktu, dp.metode_pembayaran, dv.tipe_pengantaran
-        FROM fact_transaction ft
-        JOIN dim_date dd ON ft.date_id = dd.date_id
-        JOIN dim_time dt ON ft.time_id = dt.time_id
-        JOIN dim_payment dp ON ft.payment_id = dp.payment_id
-        JOIN dim_delivery dv ON ft.delivery_id = dv.delivery_id
+        FROM public.vw_transaction ft
+        JOIN public.dim_date dd ON ft.date_id = dd.date_id
+        JOIN public.dim_time dt ON ft.time_id = dt.time_id
+        JOIN public.dim_payment dp ON ft.payment_id = dp.payment_id
+        JOIN public.dim_delivery dv ON ft.delivery_id = dv.delivery_id
     """
     q_detail = """
-        SELECT fs.*, dd.tanggal, dd.bulan, dd.nama_bulan, dd.weekday, dt.jam, dt.periode_waktu,
+        SELECT fs.sales_id, fs.date_id, fs.time_id, fs.product_id, fs.id_transaksi, fs.no_invoice,
+               fs.jumlah, fs.harga, fs.line_total, dd.tanggal, dd.bulan, dd.nama_bulan, dd.weekday, dt.jam, dt.periode_waktu,
                pr.kode_produk, pr.nama_produk, pr.tipe, pr.kategori
-        FROM fact_sales_detail fs
-        JOIN dim_date dd ON fs.date_id = dd.date_id
-        JOIN dim_time dt ON fs.time_id = dt.time_id
-        JOIN dim_product pr ON fs.product_id = pr.product_id
+        FROM public.fact_sales fs
+        JOIN public.dim_date dd ON fs.date_id = dd.date_id
+        JOIN public.dim_time dt ON fs.time_id = dt.time_id
+        JOIN public.dim_product pr ON fs.product_id = pr.product_id
     """
     q_bep = """
         SELECT fb.*, dd.tanggal, dd.bulan, dd.nama_bulan, dd.jenis_hari
-        FROM fact_daily_target_bep fb
-        JOIN dim_date dd ON fb.date_id = dd.date_id
+        FROM public.fact_daily_target_bep fb
+        JOIN public.dim_date dd ON fb.date_id = dd.date_id
     """
-    q_product = "SELECT product_id, kode_produk, nama_produk, tipe, kategori FROM dim_product"
+    q_product = "SELECT product_id, kode_produk, nama_produk, tipe, kategori FROM public.dim_product"
     try:
         with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
-            return tuple(pd.read_sql(query, conn) for query in (q_tx, q_detail, q_bep, q_product))
+            tx, detail, bep, product = (pd.read_sql(query, conn) for query in (q_tx, q_detail, q_bep, q_product))
+            if not tx['id_transaksi'].is_unique:
+                raise ValueError("Beberapa header ditemukan untuk ID transaksi yang sama.")
+            if not detail['sales_id'].is_unique or set(detail['id_transaksi']) != set(tx['id_transaksi']):
+                raise ValueError("Detail penjualan dan header transaksi tidak konsisten.")
+            return tx, detail, bep, product
     finally:
         engine.dispose()
 
@@ -368,7 +374,7 @@ with tab4:
             show_table(summary, {col: rupiah for col in ['Subtotal', 'Diskon', 'Total transaksi', 'Dibayarkan', 'Kembalian']})
             st.write("**Seluruh detail produk pada invoice**")
             columns = ['id_transaksi', 'no_invoice', 'kode_produk', 'nama_produk', 'tipe', 'kategori', 'jumlah', 'harga', 'line_total']
-            lines = detail_base.loc[detail_base['id_transaksi'].eq(selected)].sort_values('sales_detail_id')[columns]
+            lines = detail_base.loc[detail_base['id_transaksi'].eq(selected)].sort_values('sales_id')[columns]
             show_table(lines.iloc[:, 2:], {'jumlah': integer, 'harga': rupiah, 'line_total': rupiah})
             detail_total = lines['line_total'].sum()
             gap = detail_total - header['subtotal']

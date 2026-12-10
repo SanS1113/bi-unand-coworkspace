@@ -3,6 +3,7 @@ import base64
 from datetime import date
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -10,6 +11,8 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 import streamlit as st
+from dotenv import dotenv_values
+from sqlalchemy import URL, create_engine
 from streamlit.testing.v1 import AppTest
 
 
@@ -229,4 +232,41 @@ class DashboardRegression(unittest.TestCase):
             else:
                 self.assertTrue(table(self.app, 'Periode').empty)
                 self.assertEqual(self.app.metric[-1].value, '—')
+
+
+class MartRegression(unittest.TestCase):
+    def test_header_dan_seluruh_detail_sama_dengan_csv(self):
+        cfg = {**dotenv_values(ROOT / '.env'), **os.environ}
+        url = URL.create('postgresql+psycopg2', username=cfg.get('DB_USER', 'postgres'),
+                         password=cfg.get('DB_PASS'), host=cfg.get('DB_HOST', 'localhost'),
+                         port=int(cfg.get('DB_PORT', '5432')), database=cfg.get('DB_DM', 'db_unand_workspace_rev'))
+        engine = create_engine(url)
+        self.addCleanup(engine.dispose)
+        source = pd.read_csv(next((ROOT / 'dataset').glob('*.csv')), dtype={'no_invoice': str},
+                             parse_dates=['datetime', 'date'])
+        context = """
+            JOIN public.dim_date d USING (date_id)
+            JOIN public.dim_time h USING (time_id)
+            JOIN public.dim_payment m USING (payment_id)
+            JOIN public.dim_delivery v USING (delivery_id)
+        """
+        common = """id_transaksi, no_invoice, datetime, d.tanggal AS date, h.jam AS hour,
+                    d.weekday, m.metode_pembayaran, v.tipe_pengantaran, dibayarkan, kembalian"""
+        with engine.connect().execution_options(isolation_level='REPEATABLE READ') as conn:
+            headers = pd.read_sql(f"""SELECT {common}, subtotal, discount, total
+                FROM public.vw_transaction {context}""", conn, parse_dates=['date'])
+            lines = pd.read_sql(f"""SELECT {common}, subtotal_transaksi AS subtotal,
+                discount_transaksi AS discount, total_transaksi AS total, jumlah, harga, line_total,
+                p.kode_produk, p.nama_produk, p.nama_pos, p.tipe, p.kategori
+                FROM public.fact_sales {context} JOIN public.dim_product p USING (product_id)""",
+                conn, parse_dates=['date'])
+        expected_headers = source[headers.columns].drop_duplicates()
+        self.assertTrue(headers.id_transaksi.is_unique)
+        self.assertTrue(expected_headers.id_transaksi.is_unique)
+        for actual, expected in [(headers, expected_headers), (lines, source)]:
+            cols = actual.columns.tolist()
+            pd.testing.assert_frame_equal(
+                actual.sort_values(cols).reset_index(drop=True),
+                expected[cols].sort_values(cols).reset_index(drop=True),
+                check_dtype=False, check_exact=True)
 
